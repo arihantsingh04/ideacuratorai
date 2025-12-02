@@ -1,0 +1,105 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply transition-colors duration-500 ease-in-out font-sans;
+    @apply bg-slate-50 text-slate-900; 
+  }
+
+  .dark body {
+    background-color: #000000; /* Pure Void Black */
+    color: #ffffff;
+    /* Very subtle spotlight at the top */
+    background-image: radial-gradient(circle at 50% 0%, #ffffff08 0%, transparent 60%);
+  }
+}
+
+/* --- GLASS COMPONENTS --- */
+.glass-panel {
+  @apply backdrop-blur-xl border transition-all duration-300 shadow-xl;
+  @apply dark:bg-[#0a0a0a] dark:border-white/10 dark:hover:bg-[#111] dark:shadow-none;
+  @apply bg-white/70 border-slate-200 hover:bg-white/90;
+}
+
+/* --- INPUTS --- */
+.input-modern {
+  @apply w-full px-4 py-3 rounded-xl outline-none transition-all duration-300;
+  @apply dark:bg-[#111] dark:border dark:border-neutral-800 dark:focus:border-blue-600 dark:text-gray-100 dark:placeholder-neutral-600;
+  @apply bg-white border border-slate-200 focus:border-blue-500 text-slate-900 shadow-sm;
+}
+
+/* --- BUTTONS --- */
+.btn-gradient {
+  @apply px-6 py-2.5 rounded-xl font-semibold text-white transition-all transform active:scale-95 shadow-lg shadow-blue-500/30;
+  background: linear-gradient(135deg, #2563eb 0%, #7c3aed 100%);
+}
+.btn-gradient:hover {
+  filter: brightness(110%);
+}
+
+/* --- ANIMATIONS --- */
+@keyframes zoomIn {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
+}
+.animate-in {
+  animation: zoomIn 0.2s ease-out forwards;
+}
+
+/* Typewriter Cursor Animation */
+.cursor-blink {
+  animation: blink 1s step-end infinite;
+}
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+/* --- SCROLLBAR --- */
+.custom-scrollbar::-webkit-scrollbar { width: 6px; }
+.custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+.custom-scrollbar::-webkit-scrollbar-thumb { @apply bg-slate-300 dark:bg-neutral-800 rounded-full; }
+
+/* --- QUILL EDITOR CUSTOMIZATION (Dark Mode & Layout) --- */
+.ql-container {
+  border: none !important;
+  font-family: inherit !important;
+  font-size: 1rem !important;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden; /* Hide outer scroll */
+}
+
+.ql-toolbar {
+  border: none !important;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.1) !important;
+  background: rgba(0,0,0,0.02);
+  border-radius: 12px 12px 0 0;
+}
+
+/* Dark mode overrides for toolbar icons */
+.dark .ql-toolbar {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1) !important;
+  background: rgba(255,255,255,0.05);
+}
+.dark .ql-stroke { stroke: #cbd5e1 !important; }
+.dark .ql-fill { fill: #cbd5e1 !important; }
+.dark .ql-picker { color: #cbd5e1 !important; }
+
+/* The actual typing area */
+.ql-editor {
+  flex: 1;
+  overflow-y: auto !important; /* Enable internal scroll */
+  padding: 1rem !important;
+  min-height: 200px;
+}
+
+/* Placeholder text color in dark mode */
+.dark .ql-editor.ql-blank::before {
+  color: #525252 !important;
+  font-style: normal;
+}
