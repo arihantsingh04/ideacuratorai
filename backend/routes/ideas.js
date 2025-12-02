@@ -1,5 +1,6 @@
 const router = require('express').Router();
 const Idea = require('../models/Idea');
+const User = require('../models/User'); // Required for notifications
 const auth = require('../middleware/authMiddleware');
 
 // Get Ideas (Public)
@@ -28,7 +29,7 @@ router.get('/', async (req, res) => {
   }
 });
 
-// Submit Idea (Protected - needs login)
+// Submit Idea (Protected)
 router.post('/', auth, async (req, res) => {
   const { title, description, category, tags } = req.body;
   
@@ -37,7 +38,7 @@ router.post('/', auth, async (req, res) => {
     description,
     category,
     tags: tags ? tags.split(',').map(t => t.trim()) : [],
-    createdBy: req.user._id // <--- Saves the User ID for the Profile page
+    createdBy: req.user._id // Critical for Profile & Notifications
   });
 
   try {
@@ -48,35 +49,78 @@ router.post('/', auth, async (req, res) => {
   }
 });
 
-// Vote (Public IP based)
-router.post('/:id/vote', async (req, res) => {
-  const { voteType } = req.body; // 'up' or 'down'
-  const ip = req.ip || req.connection.remoteAddress;
-  
+// ---------------------------------------------------------
+// VOTE ROUTE (User ID Based + Notifications)
+// ---------------------------------------------------------
+router.post('/:id/vote', auth, async (req, res) => {
+  const { voteType } = req.body; 
+  const userId = req.user._id.toString(); // Ensure string comparison
+
   try {
     const idea = await Idea.findById(req.params.id);
-    if (idea.voters.includes(ip)) {
-      return res.status(400).json({ message: 'You have already voted.' });
+    if (!idea) return res.status(404).json({ message: 'Idea not found' });
+
+    // CHECK: Check if THIS specific user is already in the voters list
+    if (idea.voters.includes(userId)) {
+      return res.status(400).json({ message: 'You have already voted on this project.' });
     }
 
+    // Apply Vote
     idea.votes += (voteType === 'up' ? 1 : -1);
-    idea.voters.push(ip);
+    idea.voters.push(userId); // Add user to this specific idea's list
     await idea.save();
+
+    // NOTIFICATION: Notify creator (if it's not the voter themselves)
+    if (idea.createdBy && idea.createdBy.toString() !== userId) {
+      await User.findByIdAndUpdate(idea.createdBy, {
+        $push: {
+          notifications: {
+            message: `Someone voted on your idea: "${idea.title}"`,
+            link: `/profile/${idea.createdBy}`, 
+            read: false,
+            createdAt: new Date()
+          }
+        }
+      });
+    }
+
     res.json(idea);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 });
 
-// Add Comment
-router.post('/:id/comments', async (req, res) => {
+// ---------------------------------------------------------
+// COMMENT ROUTE (Notifications)
+// ---------------------------------------------------------
+router.post('/:id/comments', auth, async (req, res) => {
   try {
     const idea = await Idea.findById(req.params.id);
-    idea.comments.push({
-      author: req.body.author || "Anonymous",
-      body: req.body.body
-    });
+    if (!idea) return res.status(404).json({ message: 'Idea not found' });
+
+    const comment = {
+      author: req.user.name || "Anonymous",
+      body: req.body.body,
+      createdAt: new Date()
+    };
+    
+    idea.comments.push(comment);
     await idea.save();
+
+    // NOTIFICATION: Notify creator
+    if (idea.createdBy && idea.createdBy.toString() !== req.user._id) {
+      await User.findByIdAndUpdate(idea.createdBy, {
+        $push: {
+          notifications: {
+            message: `${req.user.name} commented on: "${idea.title}"`,
+            link: `/profile/${idea.createdBy}`,
+            read: false,
+            createdAt: new Date()
+          }
+        }
+      });
+    }
+
     res.json(idea);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -85,7 +129,6 @@ router.post('/:id/comments', async (req, res) => {
 
 // --- ADMIN ROUTES ---
 
-// Update Status
 router.patch('/:id/status', auth, async (req, res) => {
   try {
     const idea = await Idea.findByIdAndUpdate(req.params.id, { status: req.body.status }, { new: true });
@@ -95,7 +138,6 @@ router.patch('/:id/status', auth, async (req, res) => {
   }
 });
 
-// Delete Idea
 router.delete('/:id', auth, async (req, res) => {
   try {
     await Idea.findByIdAndDelete(req.params.id);
@@ -105,7 +147,6 @@ router.delete('/:id', auth, async (req, res) => {
   }
 });
 
-// Delete Comment
 router.delete('/:ideaId/comments/:commentId', auth, async (req, res) => {
   try {
     const idea = await Idea.findById(req.params.ideaId);

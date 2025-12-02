@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import axios from 'axios';
+import React, { useState, useEffect } from 'react';
+import { ideasAPI } from '../services/api'; // Ensure you have created services/api.js
 import { ThumbsUp, ThumbsDown, MessageCircle, Trash2, Tag, ChevronDown, ChevronUp } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
@@ -15,11 +15,40 @@ export default function IdeaCard({ idea, refreshIdeas, isAdmin }) {
   const [commentBody, setCommentBody] = useState('');
   const { user } = useAuth(); 
 
+  // --- Optimistic UI State ---
+  const [voteCount, setVoteCount] = useState(idea.votes);
+  
+  // Initial check: Is the current user's ID in this card's voter list?
+  const initialHasVoted = user && idea.voters ? idea.voters.includes(user.id || user._id) : false;
+  const [hasVoted, setHasVoted] = useState(initialHasVoted);
+
+  // Sync state if props change (e.g., after a refresh or navigation)
+  useEffect(() => {
+    setVoteCount(idea.votes);
+    if (user && idea.voters) {
+      setHasVoted(idea.voters.includes(user.id || user._id));
+    }
+  }, [idea, user]);
+
   const handleVote = async (type) => {
+    if (!user) return alert("Please login to vote.");
+    if (hasVoted) return alert("You have already voted on this idea.");
+
+    // 1. Optimistic Update (Instant Feedback)
+    const originalCount = voteCount;
+    const change = type === 'up' ? 1 : -1;
+    
+    setVoteCount(prev => prev + change);
+    setHasVoted(true); // Temporarily lock this specific card to prevent double clicking
+
     try {
-      await axios.post(`${import.meta.env.VITE_API_BASE}/ideas/${idea._id}/vote`, { voteType: type });
-      refreshIdeas();
+      // 2. Server Request
+      await ideasAPI.vote(idea._id, type);
+      // On success, we don't need to do anything, UI is already correct.
     } catch (err) {
+      // 3. Revert on Failure (Rollback)
+      setVoteCount(originalCount);
+      setHasVoted(false); // Unlock the card so they can try again
       alert(err.response?.data?.message || 'Error voting');
     }
   };
@@ -29,12 +58,9 @@ export default function IdeaCard({ idea, refreshIdeas, isAdmin }) {
     if (!commentBody.trim()) return;
 
     try {
-      await axios.post(`${import.meta.env.VITE_API_BASE}/ideas/${idea._id}/comments`, { 
-        body: commentBody,
-        author: user ? user.name : "Anonymous" 
-      });
+      await ideasAPI.comment(idea._id, { body: commentBody });
       setCommentBody('');
-      refreshIdeas();
+      refreshIdeas(); // Refresh to fetch and display the new comment
     } catch (err) {
       console.error(err);
       alert("Failed to post comment.");
@@ -43,11 +69,8 @@ export default function IdeaCard({ idea, refreshIdeas, isAdmin }) {
 
   const deleteIdea = async () => {
     if (!confirm('Delete this idea?')) return;
-    const token = localStorage.getItem('token');
     try {
-      await axios.delete(`${import.meta.env.VITE_API_BASE}/ideas/${idea._id}`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
+      await ideasAPI.delete(idea._id);
       refreshIdeas();
     } catch (err) {
       alert("Failed to delete idea.");
@@ -55,12 +78,8 @@ export default function IdeaCard({ idea, refreshIdeas, isAdmin }) {
   };
 
   const updateStatus = async (status) => {
-    const token = localStorage.getItem('token');
     try {
-      await axios.patch(`${import.meta.env.VITE_API_BASE}/ideas/${idea._id}/status`, 
-        { status }, 
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
+      await ideasAPI.updateStatus(idea._id, status);
       refreshIdeas();
     } catch (err) {
       alert("Failed to update status.");
@@ -72,13 +91,23 @@ export default function IdeaCard({ idea, refreshIdeas, isAdmin }) {
       <div className="flex gap-4">
         {/* Voting Column */}
         <div className="flex flex-col items-center bg-slate-100 dark:bg-neutral-900 rounded-xl p-2 h-fit border border-slate-200 dark:border-white/5">
-          <button onClick={() => handleVote('up')} className="p-1 hover:text-green-500 text-slate-400 transition-colors">
+          <button 
+            onClick={() => handleVote('up')} 
+            disabled={hasVoted}
+            className={`p-1 transition-colors ${hasVoted ? 'opacity-50 cursor-not-allowed' : 'hover:text-green-500 text-slate-400'}`}
+          >
             <ThumbsUp size={20} />
           </button>
-          <span className={`font-bold my-1 text-lg ${idea.votes > 0 ? 'text-green-500' : 'text-slate-500'}`}>
-            {idea.votes}
+          
+          <span className={`font-bold my-1 text-lg ${voteCount > 0 ? 'text-green-500' : 'text-slate-500'}`}>
+            {voteCount}
           </span>
-          <button onClick={() => handleVote('down')} className="p-1 hover:text-red-500 text-slate-400 transition-colors">
+          
+          <button 
+            onClick={() => handleVote('down')} 
+            disabled={hasVoted}
+            className={`p-1 transition-colors ${hasVoted ? 'opacity-50 cursor-not-allowed' : 'hover:text-red-500 text-slate-400'}`}
+          >
             <ThumbsDown size={20} />
           </button>
         </div>
@@ -102,7 +131,7 @@ export default function IdeaCard({ idea, refreshIdeas, isAdmin }) {
           
           {/* Tags */}
           <div className="flex flex-wrap gap-2 mt-4">
-            {idea.tags.map(tag => (
+            {idea.tags && idea.tags.map(tag => (
               tag && <span key={tag} className="flex items-center gap-1 text-xs font-medium px-2 py-1 rounded-md bg-slate-100 dark:bg-neutral-900 text-slate-500 dark:text-slate-400">
                 <Tag size={12} /> {tag}
               </span>
@@ -116,7 +145,7 @@ export default function IdeaCard({ idea, refreshIdeas, isAdmin }) {
               className="flex items-center gap-2 text-sm font-medium text-slate-500 hover:text-blue-500 transition-colors"
             >
               <MessageCircle size={18} /> 
-              {idea.comments.length} Comments
+              {idea.comments ? idea.comments.length : 0} Comments
               {showComments ? <ChevronUp size={16}/> : <ChevronDown size={16}/>}
             </button>
             
@@ -161,9 +190,9 @@ export default function IdeaCard({ idea, refreshIdeas, isAdmin }) {
           </form>
           
           <div className="space-y-3 max-h-48 overflow-y-auto pr-2 custom-scrollbar">
-            {idea.comments.length === 0 && <p className="text-center text-xs text-slate-400 py-2">No comments yet.</p>}
-            {idea.comments.slice().reverse().map((c) => (
-              <div key={c._id} className="text-sm p-3 rounded-lg bg-white dark:bg-neutral-900 shadow-sm border border-slate-100 dark:border-white/5">
+            {(!idea.comments || idea.comments.length === 0) && <p className="text-center text-xs text-slate-400 py-2">No comments yet.</p>}
+            {idea.comments && idea.comments.slice().reverse().map((c) => (
+              <div key={c._id || Math.random()} className="text-sm p-3 rounded-lg bg-white dark:bg-neutral-900 shadow-sm border border-slate-100 dark:border-white/5">
                 <div className="flex justify-between mb-1">
                   <span className="font-bold text-blue-500 text-xs">{c.author}</span>
                   <span className="text-slate-400 text-[10px]">{new Date(c.createdAt).toLocaleDateString()}</span>

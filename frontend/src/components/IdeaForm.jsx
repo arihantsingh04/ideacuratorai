@@ -1,11 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import axios from 'axios';
-import { Send, Sparkles, Tag, Layers, Type, Wand2 } from 'lucide-react'; // Added Wand2
+import { aiAPI, ideasAPI } from '../services/api'; // Use centralized API
+import { Send, Sparkles, Type, Wand2, Tag as TagIcon, Loader2 } from 'lucide-react';
 import ReactQuill from 'react-quill-new';
 import 'react-quill-new/dist/quill.snow.css';
 
 export default function IdeaForm({ onIdeaSubmitted, initialData }) {
-  // Initialize with AI data if present
   const [formData, setFormData] = useState({ 
     title: initialData?.title || '', 
     category: initialData?.category || 'General', 
@@ -13,9 +12,9 @@ export default function IdeaForm({ onIdeaSubmitted, initialData }) {
   });
   const [description, setDescription] = useState(initialData?.description || '');
   const [loading, setLoading] = useState(false);
-  const [aiLoading, setAiLoading] = useState(false); // Loading state for Rewrite
+  const [aiLoading, setAiLoading] = useState(false); // Rewrite loading
+  const [tagLoading, setTagLoading] = useState(false); // Tag loading
 
-  // Update form if initialData changes (e.g. re-opening modal)
   useEffect(() => {
     if (initialData) {
       setFormData({ 
@@ -38,21 +37,40 @@ export default function IdeaForm({ onIdeaSubmitted, initialData }) {
 
   // --- REWRITE FUNCTION ---
   const handleRewrite = async () => {
-    if (!formData.title && !description) return alert("Enter some text first!");
+    if (!description) return alert("Enter some description text first!");
     
     setAiLoading(true);
     try {
-      const res = await axios.post(`${import.meta.env.VITE_API_BASE}/ai/rewrite`, {
+      const res = await aiAPI.rewrite({
         title: formData.title,
-        description: description.replace(/<[^>]*>?/gm, '') // Strip HTML for AI
+        description: description.replace(/<[^>]*>?/gm, '') // Strip HTML for AI context
       });
-
-      setFormData(prev => ({ ...prev, title: res.data.title }));
+      // We only update description as per user flow
       setDescription(res.data.description);
     } catch (err) {
       alert("AI Rewrite failed. Try again.");
     }
     setAiLoading(false);
+  };
+
+  // --- AUTO TAG FUNCTION ---
+  const handleAutoTag = async () => {
+    if (!description) return alert("Enter a description to generate tags.");
+    
+    setTagLoading(true);
+    try {
+      // Clean description for API
+      const cleanDesc = description.replace(/<[^>]*>?/gm, '');
+      const res = await aiAPI.suggestTags(cleanDesc);
+      
+      // AI returns array, join it with commas
+      const newTags = res.data.tags.join(', ');
+      setFormData(prev => ({ ...prev, tags: newTags }));
+    } catch (err) {
+      console.error(err);
+      alert("Failed to generate tags.");
+    }
+    setTagLoading(false);
   };
 
   const handleSubmit = async (e) => {
@@ -61,12 +79,7 @@ export default function IdeaForm({ onIdeaSubmitted, initialData }) {
     
     setLoading(true);
     try {
-      await axios.post(`${import.meta.env.VITE_API_BASE}/ideas`, { 
-        ...formData, description 
-      }, {
-        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
-      });
-      
+      await ideasAPI.create({ ...formData, description });
       setFormData({ title: '', category: 'General', tags: '' });
       setDescription('');
       onIdeaSubmitted();
@@ -78,31 +91,18 @@ export default function IdeaForm({ onIdeaSubmitted, initialData }) {
 
   return (
     <div className="relative">
-      <div className="flex justify-between items-start mb-8">
-        <div className="flex items-center gap-3">
-          <div className="p-3 bg-gradient-to-br from-blue-500 to-purple-600 rounded-xl text-white shadow-lg">
-            <Sparkles size={24} />
-          </div>
-          <div>
-             <h3 className="font-bold text-xl dark:text-white text-slate-900">Share your vision</h3>
-             <p className="text-sm text-slate-500">Detailed ideas get more votes.</p>
-          </div>
+      <div className="flex items-center gap-3 mb-8">
+        <div className="p-3 bg-gradient-to-br from-blue-500 to-purple-600 rounded-xl text-white shadow-lg">
+          <Sparkles size={24} />
         </div>
-
-        {/* AI REWRITE BUTTON */}
-        <button 
-          type="button"
-          onClick={handleRewrite}
-          disabled={aiLoading}
-          className="flex items-center gap-2 px-4 py-2 bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20 rounded-full text-sm font-bold hover:bg-purple-500/20 transition-all disabled:opacity-50"
-        >
-          {aiLoading ? <Wand2 className="animate-spin" size={16} /> : <Wand2 size={16} />}
-          {aiLoading ? 'Polishing...' : 'Rewrite with AI'}
-        </button>
+        <div>
+           <h3 className="font-bold text-xl dark:text-white text-slate-900">Share your vision</h3>
+           <p className="text-sm text-slate-500">Detailed ideas get more votes.</p>
+        </div>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-6">
-        {/* ... Title Input (Same as before) ... */}
+        {/* Title */}
         <div>
           <label className="flex items-center gap-2 text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">
             <Type size={14} /> Title
@@ -111,13 +111,13 @@ export default function IdeaForm({ onIdeaSubmitted, initialData }) {
             className="input-modern text-lg font-semibold bg-slate-50 dark:bg-[#151515] py-4" 
             value={formData.title}
             onChange={e => setFormData({...formData, title: e.target.value})}
+            placeholder="e.g. Uber for Dog Walking"
             required
           />
         </div>
 
-        {/* ... Category/Tags Grid (Same as before) ... */}
+        {/* Category & Tags */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* ... (Copy from previous code) ... */}
            <div>
             <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Category</label>
             <select 
@@ -125,19 +125,59 @@ export default function IdeaForm({ onIdeaSubmitted, initialData }) {
                 value={formData.category}
                 onChange={e => setFormData({...formData, category: e.target.value})}
             >
-                <option>General</option><option>Tech</option><option>Education</option>
+                <option>General</option><option>Tech</option><option>Education</option><option>Health</option><option>Finance</option>
             </select>
            </div>
+           
            <div>
-             <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Tags</label>
-             <input className="input-modern bg-slate-50 dark:bg-[#151515]" value={formData.tags} onChange={e => setFormData({...formData, tags: e.target.value})} />
+             <div className="flex justify-between items-center mb-2">
+               <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Tags</label>
+               {/* Auto-Tag Button */}
+               <button 
+                 type="button" 
+                 onClick={handleAutoTag}
+                 disabled={tagLoading}
+                 className="text-[10px] font-bold text-purple-500 hover:text-purple-600 flex items-center gap-1 disabled:opacity-50"
+               >
+                 {tagLoading ? <Loader2 size={10} className="animate-spin"/> : <Sparkles size={10}/>}
+                 AUTO-GENERATE
+               </button>
+             </div>
+             <input 
+               className="input-modern bg-slate-50 dark:bg-[#151515]" 
+               value={formData.tags} 
+               onChange={e => setFormData({...formData, tags: e.target.value})} 
+               placeholder="comma, separated, tags"
+             />
            </div>
         </div>
         
-        {/* Description */}
+        {/* Description Editor with Internal AI Button */}
         <div className="flex-1 flex flex-col min-h-[300px]">
           <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Description</label>
-          <div className="flex-1 bg-slate-50 dark:bg-[#151515] rounded-xl overflow-hidden text-black dark:text-white border border-slate-200 dark:border-neutral-800 flex flex-col">
+          
+          <div className="relative flex-1 bg-slate-50 dark:bg-[#151515] rounded-xl overflow-hidden text-black dark:text-white border border-slate-200 dark:border-neutral-800 flex flex-col">
+             
+             {/* Rewrite Button (Inside Editor) */}
+             <button 
+               type="button"
+               onClick={handleRewrite}
+               disabled={aiLoading}
+               className="absolute top-2 right-2 z-10 p-2 bg-white/80 dark:bg-black/50 backdrop-blur-md border border-slate-200 dark:border-white/10 rounded-lg text-purple-600 dark:text-purple-400 hover:scale-105 transition-all shadow-sm group"
+               title="Rewrite with AI"
+             >
+               {aiLoading ? (
+                 <Loader2 size={16} className="animate-spin" />
+               ) : (
+                 <div className="flex items-center gap-2">
+                    <Wand2 size={16} />
+                    <span className="text-xs font-bold max-w-0 overflow-hidden group-hover:max-w-xs transition-all duration-300 whitespace-nowrap">
+                      Polishing...
+                    </span>
+                 </div>
+               )}
+             </button>
+
              <ReactQuill 
                 theme="snow"
                 value={description} 
